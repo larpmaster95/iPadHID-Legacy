@@ -9,7 +9,7 @@ jobs:
   build:
     name: Build ${{ matrix.variant }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -24,7 +24,26 @@ jobs:
             prefix: /var/jb
     steps:
       - uses: actions/checkout@v4
-      - uses: beer-psi/theos-action@v1
+      - name: Install Theos and Linux toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential fakeroot rsync curl perl zip git libxml2 libtinfo6 xz-utils libio-compress-lzma-perl
+          export THEOS="$RUNNER_TEMP/theos"
+          git clone --recursive https://github.com/theos/theos.git "$THEOS"
+          mkdir -p "$THEOS/toolchain" "$THEOS/sdks"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/ios-toolchain.tar.xz" \
+            https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz
+          xz -t "$RUNNER_TEMP/ios-toolchain.tar.xz"
+          tar -xJf "$RUNNER_TEMP/ios-toolchain.tar.xz" -C "$THEOS/toolchain"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/ios-sdk.tar.xz" \
+            https://github.com/theos/sdks/releases/latest/download/iPhoneOS12.4.sdk.tar.xz
+          xz -t "$RUNNER_TEMP/ios-sdk.tar.xz"
+          tar -xJf "$RUNNER_TEMP/ios-sdk.tar.xz" -C "$THEOS/sdks"
+          test -d "$THEOS/sdks/iPhoneOS12.4.sdk"
+          "$THEOS/toolchain/linux/iphone/bin/clang" --version
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
       - name: Check PC client
         run: python3 -m unittest discover -s pc -p 'test_*.py'
       - name: Build package
