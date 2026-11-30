@@ -1,3 +1,12 @@
+# V2.2 experimental touch repair
+
+- Uses corrected ARM64 HID declarations, nonzero synthetic sender, contact identity transitions, radius metadata and explicit append options.
+- Input diagnostics reports events submitted to the HID API, not whether iOS delivered them.
+- Includes the replacement dual-build GitHub workflow that avoids the outdated Swift action. On iPad Air 1 with `iphoneos-arm`, use only rootful.
+- Test Desktop/Portrait: approve the session, click a home screen icon, then type in a non-sensitive Terminal or Notes field. Physical input is not intercepted. Do not enter passwords during testing.
+- PojavLauncher iOS 12 cannot use newer iOS 13.4/14 external input APIs. Gaming mode is touch mapping only; no actual virtual hardware registration or Pojav-specific native bridge is included.
+- Private APIs are untested on physical hardware; keep a backup and remove the package if SpringBoard becomes unstable.
+
 # iPadHID Legacy V2.1 (0.2.1)
 
 Experimental iPad Air 1 / iOS 12 dual-package jailbreak tweak and Windows PC input client. No screen streaming or native gamepad enumeration. Uses keyboard HID event injection and simulated touch contacts. The original local approval and encrypted SSH transport are retained. Private HID dispatch may vary across jailbreaks; this has not been tested on device.

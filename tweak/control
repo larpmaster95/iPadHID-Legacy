@@ -1,6 +1,6 @@
 Package: com.ipadhid.legacy
 Name: iPadHID Legacy
-Version: 0.2.1
+Version: 0.2.2
 Architecture: iphoneos-arm
 Description: Locally approved PC keyboard and mouse input bridge for iOS 12.
 Maintainer: iPadHID Legacy

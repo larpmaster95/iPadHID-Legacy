@@ -18,10 +18,16 @@
 // Private iOS 12 ABI, arm64 only. Resolve at runtime to avoid a hard load failure.
 typedef CFTypeRef HIDRef;
 static HIDRef (*makeClient)(CFAllocatorRef);
-static HIDRef (*makeKey)(CFAllocatorRef,uint64_t,uint16_t,uint16_t,Boolean,uint32_t);
-static HIDRef (*makeHand)(CFAllocatorRef,uint64_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,double,double,double,double,double,Boolean,Boolean,uint32_t);
-static HIDRef (*makeFinger)(CFAllocatorRef,uint64_t,uint32_t,uint32_t,uint32_t,double,double,double,double,double,Boolean,Boolean,uint32_t);
-static void (*appendEvent)(HIDRef,HIDRef);
+static HIDRef (*makeKey)(CFAllocatorRef,uint64_t,uint32_t,uint32_t,int,uint32_t);
+static HIDRef (*makeHand)(CFAllocatorRef,uint64_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,double,double,double,double,double,int,int,uint32_t);
+static HIDRef (*makeFinger)(CFAllocatorRef,uint64_t,uint32_t,uint32_t,uint32_t,double,double,double,double,double,int,int,uint32_t);
+static void (*appendEvent)(HIDRef,HIDRef,uint32_t);
+static void (*setSender)(HIDRef,uint64_t);
+static void (*setFloat)(HIDRef,uint32_t,double);
+static NSUInteger touchEvents, keyEvents;
+// Nonzero, bridge-specific synthetic sender identifier (not a physical device ID).
+static const uint64_t bridgeSender = 0x4950414448494401ULL;
+enum { DigitizerRange=1, DigitizerTouch=2, DigitizerPosition=4, DigitizerIdentity=32, DigitizerAttribute=64, DigitizerMajorRadius=0xB0014, DigitizerMinorRadius=0xB0015, DigitizerIntegrated=0xB0019 };
 static void (*setInteger)(HIDRef,uint32_t,CFIndex);
 static void (*dispatchEvent)(HIDRef,HIDRef);
 static HIDRef client;
@@ -37,6 +43,9 @@ static BOOL loadHID(void) {
     RESOLVE(setInteger,"IOHIDEventSetIntegerValue");
     RESOLVE(dispatchEvent,"IOHIDEventSystemClientDispatchEvent");
 #undef RESOLVE
+    *(void **)(&setSender) = dlsym(lib,"IOHIDEventSetSenderID");
+    *(void **)(&setFloat) = dlsym(lib,"IOHIDEventSetFloatValue");
+    NSLog(@"[iPadHID] HID metadata APIs: sender=%d radius=%d",setSender!=NULL,setFloat!=NULL);
     client = makeClient(kCFAllocatorDefault);
     return client != NULL;
 }
@@ -66,10 +75,14 @@ static BOOL unlocked(void) {
     return !((BOOL(*)(id,SEL))objc_msgSend)(manager,locked);
 }
 static double clamp(double n) { return fmin(.995,fmax(.005,n)); }
-static void emit(HIDRef event) { if(event){dispatchEvent(client,event);CFRelease(event);} }
+static BOOL emit(HIDRef event) {
+    if(!event)return NO;
+    if(setSender)setSender(event,bridgeSender);
+    dispatchEvent(client,event);CFRelease(event);return YES;
+}
 static void key(unsigned usage,BOOL down) {
     // Page 0x07: USB keyboard/keypad usage table, independent of text fields.
-    emit(makeKey(kCFAllocatorDefault,mach_absolute_time(),7,(uint16_t)usage,down,0));
+    if(emit(makeKey(kCFAllocatorDefault,mach_absolute_time(),7,usage,down,0)))keyEvents++;
 }
 // All coordinates arrive in the selected logical orientation. HID uses portrait-native coordinates.
 static void nativePoint(double *x,double *y) {
@@ -84,19 +97,21 @@ static void contact(unsigned slot,double x,double y,BOOL down) {
     contacts[slot]=(Contact){down,clamp(x),clamp(y)};
     BOOL any=NO;
     for(int i=0;i<8;i++) if(contacts[i].down)any=YES;
-    uint32_t changed=(old.down==down)?4:7;
+    uint32_t changed=(old.down==down)?(DigitizerPosition|DigitizerAttribute):(DigitizerRange|DigitizerTouch|DigitizerPosition|DigitizerIdentity);
     uint64_t ts=mach_absolute_time();
-    HIDRef hand=makeHand(kCFAllocatorDefault,ts,3,0,0,changed,0,0,0,0,0,0,any,any,0);
-    if(!hand)return;
-    setInteger(hand,0x000B0019,1);
+    HIDRef hand=makeHand(kCFAllocatorDefault,ts,3,0,1,changed,0,0,0,0,0,0,0,any,0);
+    if(!hand){contacts[slot]=old;return;}
+    setInteger(hand,DigitizerIntegrated,1);
     for(unsigned i=0;i<8;i++){
         Contact c=contacts[i];
         if(!c.down && i!=slot)continue;
         double a=c.x,b=c.y;nativePoint(&a,&b);
-        HIDRef child=makeFinger(kCFAllocatorDefault,ts,i+1,i+2,i==slot?changed:0,a,b,0,c.down?1.0:0,0,c.down,c.down,0);
-        if(child){appendEvent(hand,child);CFRelease(child);}
+        HIDRef child=makeFinger(kCFAllocatorDefault,ts,i+1,i+1,i==slot?changed:0,a,b,0,0,0,c.down,c.down,0);
+        if(!child){CFRelease(hand);contacts[slot]=old;return;}
+        if(setFloat){setFloat(child,DigitizerMajorRadius,c.down?5.0:0.0);setFloat(child,DigitizerMinorRadius,c.down?5.0:0.0);}
+        appendEvent(hand,child,0);CFRelease(child);
     }
-    emit(hand);
+    if(emit(hand))touchEvents++;
 }
 static void finger(double x,double y,BOOL down,BOOL moving) {
     (void)moving;contact(0,x,y,down);
@@ -174,7 +189,7 @@ static void askApproval(void) {
     [a addAction:[UIAlertAction actionWithTitle:@"Allow" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
         if(state!=1 || generation!=g)return;
         hideApproval();if(!unlocked()){state=3;return;}
-        px=py=.5;orientation=0;gaming=NO;memset(contacts,0,sizeof(contacts));deadline=NSProcessInfo.processInfo.systemUptime+1800;state=2;showOverlay();
+        touchEvents=keyEvents=0;px=py=.5;orientation=0;gaming=NO;memset(contacts,0,sizeof(contacts));deadline=NSProcessInfo.processInfo.systemUptime+1800;state=2;showOverlay();
     }]];
     [vc presentViewController:a animated:YES completion:nil];
 }
@@ -239,6 +254,11 @@ static void serveClient(int fd){
             if(ch=='\n'){
                 line[used]=0;char local[128];memcpy(local,line,used+1);used=0;
                 NSString *cmd=[[NSString alloc] initWithUTF8String:local];if(!cmd)return;
+                if([cmd isEqualToString:@"STATUS"]){
+                    __block NSString *reply;dispatch_sync(dispatch_get_main_queue(),^{if(active())reply=[NSString stringWithFormat:@"STATUS keys=%lu touches=%lu sender=%d radius=%d\n",(unsigned long)keyEvents,(unsigned long)touchEvents,setSender!=NULL,setFloat!=NULL];});
+                    if(!reply || !sendText(fd,reply.UTF8String))return;
+                    continue;
+                }
                 dispatch_sync(dispatch_get_main_queue(),^{ok=processLine(cmd.UTF8String);});if(!ok)return;
             }else{if((unsigned char)ch<32||(unsigned char)ch>126||used>=sizeof(line)-1)return;line[used++]=ch;}
         }

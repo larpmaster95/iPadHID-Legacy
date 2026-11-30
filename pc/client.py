@@ -45,7 +45,7 @@ class Bridge:
         self.camera_at = 0
         self.sensitivity = tk.DoubleVar(value=.0015)
         self.deadline = 0
-        root.title('iPadHID Legacy V2 • iOS 12')
+        root.title('iPadHID Legacy V2.2 • iOS 12')
         root.resizable(False, False)
         frm = ttk.Frame(root, padding=12)
         frm.pack(fill='both', expand=True)
@@ -55,6 +55,7 @@ class Bridge:
         buttons = ttk.Frame(frm); buttons.pack(fill='x')
         ttk.Button(buttons,text='Connect',command=self.connect).pack(side='left')
         ttk.Button(buttons,text='Disconnect / F12',command=self.disconnect).pack(side='left',padx=6)
+        ttk.Button(frm,text='Input diagnostics',command=lambda:self.send('STATUS')).pack(anchor='w',pady=3)
         opts=ttk.Frame(frm);opts.pack(fill='x',pady=5)
         for col,(var,values) in enumerate([(self.mode,['Desktop','Gaming']), (self.orientation,['Portrait','Home right','Home left']), (self.profile,list(self.profiles))]):
             widget=ttk.Combobox(opts,textvariable=var,values=values,state='readonly',width=18)
@@ -250,6 +251,8 @@ class Bridge:
                             if line==b'READY':
                                 self.ready=True;self.last_ping=now;self.pad.focus_set()
                                 self.configure_mode()
+                            elif line.startswith(b'STATUS '):
+                                self.status.set(line.decode('ascii',errors='replace')+' (submitted, not confirmed by iOS)')
                             elif line==b'DENIED': self.disconnect('iPad denied the session.',notify=False)
                 if self.sock and not self.ready and now>self.deadline:
                     self.disconnect('Approval timed out.',notify=False)
