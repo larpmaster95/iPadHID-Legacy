@@ -1,0 +1,4 @@
+{
+  "Minecraft (calibrate)": {"joystick": [0.15, 0.78, 0.085, 0.12], "camera": [0.72, 0.42], "buttons": {"space": [0.88, 0.80], "shift_l": [0.12, 0.55], "e": [0.50, 0.92], "mouse1": [0.90, 0.57], "mouse3": [0.78, 0.79]}},
+  "Roblox (calibrate)": {"joystick": [0.17, 0.79, 0.09, 0.12], "camera": [0.70, 0.43], "buttons": {"space": [0.88, 0.82], "mouse1": [0.84, 0.57]}}
+}

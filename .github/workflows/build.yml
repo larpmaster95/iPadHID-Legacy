@@ -1,0 +1,75 @@
+name: Build iPadHID Legacy
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build ${{ matrix.variant }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: rootful
+            scheme: ''
+            package_arch: iphoneos-arm
+            prefix: ''
+          - variant: rootless
+            scheme: rootless
+            package_arch: iphoneos-arm64
+            prefix: /var/jb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: beer-psi/theos-action@v1
+      - name: Check PC client
+        run: python3 -m unittest discover -s pc -p 'test_*.py'
+      - name: Build package
+        working-directory: tweak
+        env:
+          SCHEME: ${{ matrix.scheme }}
+          PACKAGE_ARCH: ${{ matrix.package_arch }}
+        run: |
+          set -euo pipefail
+          test -d "$THEOS/sdks/iPhoneOS12.4.sdk"
+          sed -i "s/^Architecture:.*/Architecture: $PACKAGE_ARCH/" control
+          make clean THEOS_PACKAGE_SCHEME="$SCHEME"
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$SCHEME"
+      - name: Verify package architecture and layout
+        env:
+          PACKAGE_ARCH: ${{ matrix.package_arch }}
+          PREFIX: ${{ matrix.prefix }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(tweak/packages/*.deb)
+          test "${#packages[@]}" -eq 1
+          deb="${packages[0]}"
+          test "$(dpkg-deb -f "$deb" Architecture)" = "$PACKAGE_ARCH"
+          dpkg-deb -I "$deb"
+          dpkg-deb -c "$deb"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          dpkg-deb -x "$deb" "$tmp"
+          base="$tmp$PREFIX/Library/MobileSubstrate/DynamicLibraries"
+          test -f "$base/iPadHIDLegacy.dylib"
+          test -f "$base/iPadHIDLegacy.plist"
+          if [ "$VARIANT" = rootless ]; then
+            test ! -d "$tmp/Library"
+          fi
+          mkdir -p dist
+          cp "$deb" "dist/iPadHID-Legacy-$VARIANT.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iPadHID-Legacy-iOS12-${{ matrix.variant }}
+          path: |
+            dist/*.deb
+            pc/*.py
+            pc/*.cmd
+            pc/profiles.json
+            README.md
+          if-no-files-found: error
